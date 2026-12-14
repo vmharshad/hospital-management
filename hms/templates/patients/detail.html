@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ patient.full_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ patient.full_name }}</h1>
+    <span class="muted">{{ patient.mrn }}</span>
+  </div>
+  <div class="actions">
+    <a class="btn secondary" href="{{ url_for('main.patient_edit', patient_id=patient.id) }}">Edit</a>
+    <a class="btn" href="{{ url_for('main.appointment_new') }}">Book appointment</a>
+    <a class="btn" href="{{ url_for('main.invoice_new') }}">New invoice</a>
+  </div>
+</div>
+
+<div class="card">
+  <dl class="details">
+    <dt>Date of birth</dt><dd>{{ patient.date_of_birth }}</dd>
+    <dt>Gender</dt><dd>{{ patient.gender }}</dd>
+    <dt>Blood group</dt><dd>{{ patient.blood_group or 'Unknown' }}</dd>
+    <dt>Phone</dt><dd>{{ patient.phone or '-' }}</dd>
+    <dt>Email</dt><dd>{{ patient.email or '-' }}</dd>
+    <dt>Address</dt><dd>{{ patient.address or '-' }}</dd>
+  </dl>
+</div>
+
+<h2>Appointments</h2>
+<table>
+  <thead><tr><th>When</th><th>Doctor</th><th>Department</th><th>Reason</th><th>Status</th></tr></thead>
+  <tbody>
+    {% for a in appointments %}
+    <tr>
+      <td>{{ a.scheduled_at|replace("T", " ") }}</td>
+      <td>{{ a.doctor_name }}</td>
+      <td>{{ a.department_name }}</td>
+      <td>{{ a.reason }}</td>
+      <td><span class="badge badge-{{ a.status }}">{{ a.status|capitalize }}</span></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">No appointments yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>Invoices</h2>
+<table>
+  <thead><tr><th>Invoice</th><th>Description</th><th>Amount</th><th>Balance</th><th>Status</th></tr></thead>
+  <tbody>
+    {% for inv in invoices %}
+    <tr>
+      <td><a href="{{ url_for('main.invoice_detail', invoice_id=inv.id) }}">{{ inv.invoice_no }}</a></td>
+      <td>{{ inv.description }}</td>
+      <td>{{ "%.2f"|format(inv.amount) }}</td>
+      <td>{{ "%.2f"|format(inv.balance) }}</td>
+      <td><span class="badge badge-{{ inv.status }}">{{ inv.status_label }}</span></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">No invoices yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

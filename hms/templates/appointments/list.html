@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Appointments{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Appointments</h1>
+  <a class="btn" href="{{ url_for('main.appointment_new') }}">Book appointment</a>
+</div>
+
+<form method="get" class="inline-form">
+  <label>Status
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for s in APPOINTMENT_STATUSES %}
+      <option value="{{ s }}" {% if status == s %}selected{% endif %}>{{ s|capitalize }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="secondary">Filter</button>
+</form>
+
+<table>
+  <thead>
+    <tr><th>When</th><th>Patient</th><th>Doctor</th><th>Reason</th><th>Status</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for a in appointments %}
+    <tr>
+      <td>{{ a.scheduled_at|replace("T", " ") }}</td>
+      <td>{{ a.patient_name }} <span class="muted">{{ a.patient_mrn }}</span></td>
+      <td>{{ a.doctor_name }}<br><span class="muted">{{ a.department_name }}</span></td>
+      <td>{{ a.reason }}</td>
+      <td><span class="badge badge-{{ a.status }}">{{ a.status|capitalize }}</span></td>
+      <td>
+        {% if a.status == 'scheduled' %}
+        <div class="actions">
+          <form method="post" action="{{ url_for('main.appointment_status', appointment_id=a.id) }}">
+            <button type="submit" name="status" value="completed">Mark completed</button>
+          </form>
+          <form method="post" action="{{ url_for('main.appointment_status', appointment_id=a.id) }}">
+            <button type="submit" name="status" value="cancelled" class="secondary">Cancel</button>
+          </form>
+        </div>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">No appointments found.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

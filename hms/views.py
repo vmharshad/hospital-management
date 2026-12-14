@@ -1,0 +1,406 @@
+"""HTTP routes: server-rendered pages (bp) and a small JSON API (api_bp)."""
+
+from datetime import date
+
+from flask import (
+    Blueprint,
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
+
+from . import services
+from .services import (
+    APPOINTMENT_STATUSES,
+    BLOOD_GROUPS,
+    GENDERS,
+    INVOICE_STATUSES,
+    PAYMENT_METHODS,
+    ValidationError,
+)
+
+bp = Blueprint("main", __name__)
+api_bp = Blueprint("api", __name__)
+
+
+@bp.app_context_processor
+def inject_constants():
+    return {
+        "GENDERS": GENDERS,
+        "BLOOD_GROUPS": BLOOD_GROUPS,
+        "PAYMENT_METHODS": PAYMENT_METHODS,
+        "APPOINTMENT_STATUSES": APPOINTMENT_STATUSES,
+        "today": date.today().isoformat(),
+    }
+
+
+def _appointment_choices():
+    return {
+        "patients": services.list_patients(),
+        "doctors": services.list_doctors(active_only=True),
+    }
+
+
+def _invoice_choices():
+    return {
+        "patients": services.list_patients(),
+        "appointments": [
+            a for a in services.list_appointments() if a["status"] != "cancelled"
+        ],
+    }
+
+
+# --------------------------------------------------------------------------
+# Dashboard
+# --------------------------------------------------------------------------
+
+@bp.route("/")
+def dashboard():
+    return render_template(
+        "dashboard.html",
+        stats=services.dashboard_stats(),
+        upcoming=services.list_appointments(status="scheduled", from_now=True)[:10],
+    )
+
+
+# --------------------------------------------------------------------------
+# Patients
+# --------------------------------------------------------------------------
+
+@bp.route("/patients")
+def patients_list():
+    search = request.args.get("q", "").strip()
+    return render_template(
+        "patients/list.html",
+        patients=services.list_patients(search),
+        search=search,
+    )
+
+
+@bp.route("/patients/new", methods=["GET", "POST"])
+def patient_new():
+    if request.method == "POST":
+        try:
+            patient_id = services.create_patient(request.form)
+        except ValidationError as exc:
+            return (
+                render_template(
+                    "patients/form.html",
+                    form=request.form,
+                    patient=None,
+                    error=str(exc),
+                ),
+                400,
+            )
+        flash("Patient registered.", "success")
+        return redirect(url_for("main.patient_detail", patient_id=patient_id))
+    return render_template("patients/form.html", form={}, patient=None, error=None)
+
+
+@bp.route("/patients/<int:patient_id>")
+def patient_detail(patient_id):
+    patient = services.get_patient(patient_id)
+    if patient is None:
+        abort(404)
+    return render_template(
+        "patients/detail.html",
+        patient=patient,
+        appointments=services.list_appointments(patient_id=patient_id),
+        invoices=services.list_invoices(patient_id=patient_id),
+    )
+
+
+@bp.route("/patients/<int:patient_id>/edit", methods=["GET", "POST"])
+def patient_edit(patient_id):
+    patient = services.get_patient(patient_id)
+    if patient is None:
+        abort(404)
+    if request.method == "POST":
+        try:
+            services.update_patient(patient_id, request.form)
+        except ValidationError as exc:
+            return (
+                render_template(
+                    "patients/form.html",
+                    form=request.form,
+                    patient=patient,
+                    error=str(exc),
+                ),
+                400,
+            )
+        flash("Patient details updated.", "success")
+        return redirect(url_for("main.patient_detail", patient_id=patient_id))
+    return render_template(
+        "patients/form.html", form=dict(patient), patient=patient, error=None
+    )
+
+
+# --------------------------------------------------------------------------
+# Doctors and departments
+# --------------------------------------------------------------------------
+
+@bp.route("/doctors")
+def doctors_list():
+    department_id = request.args.get("department_id", type=int)
+    return render_template(
+        "doctors/list.html",
+        doctors=services.list_doctors(department_id=department_id),
+        departments=services.list_departments(),
+        selected_department=department_id,
+    )
+
+
+@bp.route("/doctors/new", methods=["GET", "POST"])
+def doctor_new():
+    if request.method == "POST":
+        try:
+            services.create_doctor(request.form)
+        except ValidationError as exc:
+            return (
+                render_template(
+                    "doctors/form.html",
+                    form=request.form,
+                    doctor=None,
+                    departments=services.list_departments(),
+                    error=str(exc),
+                ),
+                400,
+            )
+        flash("Doctor added.", "success")
+        return redirect(url_for("main.doctors_list"))
+    return render_template(
+        "doctors/form.html",
+        form={"active": "on"},
+        doctor=None,
+        departments=services.list_departments(),
+        error=None,
+    )
+
+
+@bp.route("/doctors/<int:doctor_id>/edit", methods=["GET", "POST"])
+def doctor_edit(doctor_id):
+    doctor = services.get_doctor(doctor_id)
+    if doctor is None:
+        abort(404)
+    if request.method == "POST":
+        try:
+            services.update_doctor(doctor_id, request.form)
+        except ValidationError as exc:
+            return (
+                render_template(
+                    "doctors/form.html",
+                    form=request.form,
+                    doctor=doctor,
+                    departments=services.list_departments(),
+                    error=str(exc),
+                ),
+                400,
+            )
+        flash("Doctor details updated.", "success")
+        return redirect(url_for("main.doctors_list"))
+    return render_template(
+        "doctors/form.html",
+        form=dict(doctor),
+        doctor=doctor,
+        departments=services.list_departments(),
+        error=None,
+    )
+
+
+@bp.route("/departments", methods=["GET", "POST"])
+def departments_list():
+    if request.method == "POST":
+        try:
+            services.create_department(
+                request.form.get("name"), request.form.get("description")
+            )
+        except ValidationError as exc:
+            flash(str(exc), "error")
+        else:
+            flash("Department added.", "success")
+        return redirect(url_for("main.departments_list"))
+    return render_template(
+        "departments/list.html", departments=services.list_departments()
+    )
+
+
+# --------------------------------------------------------------------------
+# Appointments
+# --------------------------------------------------------------------------
+
+@bp.route("/appointments")
+def appointments_list():
+    status = request.args.get("status") or None
+    if status not in APPOINTMENT_STATUSES:
+        status = None
+    return render_template(
+        "appointments/list.html",
+        appointments=services.list_appointments(status=status),
+        status=status,
+    )
+
+
+@bp.route("/appointments/new", methods=["GET", "POST"])
+def appointment_new():
+    if request.method == "POST":
+        try:
+            services.create_appointment(request.form)
+        except ValidationError as exc:
+            return (
+                render_template(
+                    "appointments/form.html",
+                    form=request.form,
+                    error=str(exc),
+                    **_appointment_choices(),
+                ),
+                400,
+            )
+        flash("Appointment booked.", "success")
+        return redirect(url_for("main.appointments_list"))
+    return render_template(
+        "appointments/form.html", form={}, error=None, **_appointment_choices()
+    )
+
+
+@bp.route("/appointments/<int:appointment_id>/status", methods=["POST"])
+def appointment_status(appointment_id):
+    status = request.form.get("status", "")
+    try:
+        updated = services.set_appointment_status(appointment_id, status)
+    except ValidationError as exc:
+        flash(str(exc), "error")
+    else:
+        if not updated:
+            abort(404)
+        flash(f"Appointment marked {status}.", "success")
+    return redirect(url_for("main.appointments_list"))
+
+
+# --------------------------------------------------------------------------
+# Billing and payments
+# --------------------------------------------------------------------------
+
+@bp.route("/billing")
+def billing_list():
+    status = request.args.get("status") or None
+    if status not in INVOICE_STATUSES:
+        status = None
+    return render_template(
+        "billing/list.html",
+        invoices=services.list_invoices(status=status),
+        summary=services.billing_summary(),
+        status=status,
+    )
+
+
+@bp.route("/billing/invoices/new", methods=["GET", "POST"])
+def invoice_new():
+    if request.method == "POST":
+        try:
+            invoice_id = services.create_invoice(request.form)
+        except ValidationError as exc:
+            return (
+                render_template(
+                    "billing/invoice_form.html",
+                    form=request.form,
+                    error=str(exc),
+                    **_invoice_choices(),
+                ),
+                400,
+            )
+        flash("Invoice created.", "success")
+        return redirect(url_for("main.invoice_detail", invoice_id=invoice_id))
+    return render_template(
+        "billing/invoice_form.html", form={}, error=None, **_invoice_choices()
+    )
+
+
+@bp.route("/billing/invoices/<int:invoice_id>")
+def invoice_detail(invoice_id):
+    invoice = services.get_invoice(invoice_id)
+    if invoice is None:
+        abort(404)
+    return render_template(
+        "billing/invoice_detail.html",
+        invoice=invoice,
+        payments=services.list_payments(invoice_id),
+    )
+
+
+@bp.route("/billing/invoices/<int:invoice_id>/payments", methods=["POST"])
+def invoice_pay(invoice_id):
+    if services.get_invoice(invoice_id) is None:
+        abort(404)
+    try:
+        services.record_payment(invoice_id, request.form)
+    except ValidationError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("Payment recorded.", "success")
+    return redirect(url_for("main.invoice_detail", invoice_id=invoice_id))
+
+
+# --------------------------------------------------------------------------
+# JSON API (used by integrations and API tests)
+# --------------------------------------------------------------------------
+
+@api_bp.errorhandler(ValidationError)
+def _api_validation_error(exc):
+    return jsonify(error=str(exc)), 400
+
+
+@api_bp.get("/health")
+def api_health():
+    return jsonify(status="ok")
+
+
+@api_bp.get("/patients")
+def api_list_patients():
+    search = request.args.get("q", "").strip()
+    return jsonify([dict(p) for p in services.list_patients(search)])
+
+
+@api_bp.post("/patients")
+def api_create_patient():
+    patient_id = services.create_patient(request.get_json(silent=True) or {})
+    return jsonify(dict(services.get_patient(patient_id))), 201
+
+
+@api_bp.get("/patients/<int:patient_id>")
+def api_get_patient(patient_id):
+    patient = services.get_patient(patient_id)
+    if patient is None:
+        return jsonify(error="Patient not found."), 404
+    return jsonify(dict(patient))
+
+
+@api_bp.get("/doctors")
+def api_list_doctors():
+    active_only = request.args.get("active") == "1"
+    return jsonify([dict(d) for d in services.list_doctors(active_only=active_only)])
+
+
+@api_bp.post("/invoices")
+def api_create_invoice():
+    invoice_id = services.create_invoice(request.get_json(silent=True) or {})
+    return jsonify(services.get_invoice(invoice_id)), 201
+
+
+@api_bp.get("/invoices/<int:invoice_id>")
+def api_get_invoice(invoice_id):
+    invoice = services.get_invoice(invoice_id)
+    if invoice is None:
+        return jsonify(error="Invoice not found."), 404
+    return jsonify(invoice)
+
+
+@api_bp.post("/invoices/<int:invoice_id>/payments")
+def api_record_payment(invoice_id):
+    if services.get_invoice(invoice_id) is None:
+        return jsonify(error="Invoice not found."), 404
+    payment_id = services.record_payment(invoice_id, request.get_json(silent=True) or {})
+    return jsonify(payment_id=payment_id, invoice=services.get_invoice(invoice_id)), 201

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+
+<div class="stats">
+  <div class="stat"><span class="label">Patients</span><span class="value">{{ stats.patients }}</span></div>
+  <div class="stat"><span class="label">Active doctors</span><span class="value">{{ stats.active_doctors }}</span></div>
+  <div class="stat"><span class="label">Appointments today</span><span class="value">{{ stats.appointments_today }}</span></div>
+  <div class="stat"><span class="label">Scheduled appointments</span><span class="value">{{ stats.appointments_scheduled }}</span></div>
+  <div class="stat"><span class="label">Billed</span><span class="value">{{ "%.2f"|format(stats.billed) }}</span></div>
+  <div class="stat"><span class="label">Collected</span><span class="value">{{ "%.2f"|format(stats.collected) }}</span></div>
+  <div class="stat"><span class="label">Outstanding</span><span class="value">{{ "%.2f"|format(stats.outstanding) }}</span></div>
+</div>
+
+<div class="page-head">
+  <h2>Upcoming appointments</h2>
+  <a class="btn" href="{{ url_for('main.appointment_new') }}">Book appointment</a>
+</div>
+
+{% if upcoming %}
+<table>
+  <thead>
+    <tr><th>When</th><th>Patient</th><th>Doctor</th><th>Department</th><th>Reason</th></tr>
+  </thead>
+  <tbody>
+    {% for a in upcoming %}
+    <tr>
+      <td>{{ a.scheduled_at|replace("T", " ") }}</td>
+      <td>{{ a.patient_name }}</td>
+      <td>{{ a.doctor_name }}</td>
+      <td>{{ a.department_name }}</td>
+      <td>{{ a.reason }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <p class="muted">No upcoming appointments.</p>
+{% endif %}
+{% endblock %}

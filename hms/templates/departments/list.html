@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Departments{% endblock %}
+{% block content %}
+<h1>Departments</h1>
+
+<table>
+  <thead><tr><th>Name</th><th>Description</th></tr></thead>
+  <tbody>
+    {% for d in departments %}
+    <tr><td>{{ d.name }}</td><td>{{ d.description }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>Add department</h2>
+<form method="post" class="card form-grid" action="{{ url_for('main.departments_list') }}">
+  <label>Department name
+    <input name="name">
+  </label>
+  <label>Description
+    <input name="description">
+  </label>
+  <div class="form-actions">
+    <button type="submit">Add department</button>
+  </div>
+</form>
+{% endblock %}

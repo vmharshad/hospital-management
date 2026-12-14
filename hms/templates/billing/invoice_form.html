@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}New invoice{% endblock %}
+{% block content %}
+<h1>New invoice</h1>
+<form method="post" class="card form-grid" action="{{ url_for('main.invoice_new') }}">
+  <label>Patient
+    <select name="patient_id">
+      <option value="">Select a patient</option>
+      {% for p in patients %}
+      <option value="{{ p.id }}" {% if form.get('patient_id')|string == p.id|string %}selected{% endif %}>{{ p.full_name }} ({{ p.mrn }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Appointment (optional)
+    <select name="appointment_id">
+      <option value="">None</option>
+      {% for a in appointments %}
+      <option value="{{ a.id }}" {% if form.get('appointment_id')|string == a.id|string %}selected{% endif %}>{{ a.scheduled_at|replace("T", " ") }} · {{ a.patient_name }} · {{ a.doctor_name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Description
+    <input name="description" value="{{ form.get('description', '') }}">
+  </label>
+  <label>Amount
+    <input type="number" step="0.01" min="0" name="amount" value="{{ form.get('amount', '') }}">
+    <span class="muted">Leave blank to use the doctor's consultation fee when an appointment is selected.</span>
+  </label>
+  <div class="form-actions">
+    <button type="submit">Create invoice</button>
+    <a href="{{ url_for('main.billing_list') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Billing{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Billing</h1>
+  <a class="btn" href="{{ url_for('main.invoice_new') }}">New invoice</a>
+</div>
+
+<div class="stats">
+  <div class="stat"><span class="label">Billed</span><span class="value">{{ "%.2f"|format(summary.billed) }}</span></div>
+  <div class="stat"><span class="label">Collected</span><span class="value">{{ "%.2f"|format(summary.collected) }}</span></div>
+  <div class="stat"><span class="label">Outstanding</span><span class="value">{{ "%.2f"|format(summary.outstanding) }}</span></div>
+</div>
+
+<form method="get" class="inline-form">
+  <label>Status
+    <select name="status">
+      <option value="">All statuses</option>
+      <option value="unpaid" {% if status == 'unpaid' %}selected{% endif %}>Unpaid</option>
+      <option value="partially_paid" {% if status == 'partially_paid' %}selected{% endif %}>Partially paid</option>
+      <option value="paid" {% if status == 'paid' %}selected{% endif %}>Paid</option>
+    </select>
+  </label>
+  <button type="submit" class="secondary">Filter</button>
+</form>
+
+<table>
+  <thead>
+    <tr><th>Invoice</th><th>Patient</th><th>Description</th><th>Amount</th><th>Balance</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    {% for inv in invoices %}
+    <tr>
+      <td><a href="{{ url_for('main.invoice_detail', invoice_id=inv.id) }}">{{ inv.invoice_no }}</a></td>
+      <td>{{ inv.patient_name }}</td>
+      <td>{{ inv.description }}</td>
+      <td>{{ "%.2f"|format(inv.amount) }}</td>
+      <td>{{ "%.2f"|format(inv.balance) }}</td>
+      <td><span class="badge badge-{{ inv.status }}">{{ inv.status_label }}</span></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">No invoices found.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Book appointment{% endblock %}
+{% block content %}
+<h1>Book appointment</h1>
+<form method="post" class="card form-grid" action="{{ url_for('main.appointment_new') }}">
+  <label>Patient
+    <select name="patient_id">
+      <option value="">Select a patient</option>
+      {% for p in patients %}
+      <option value="{{ p.id }}" {% if form.get('patient_id')|string == p.id|string %}selected{% endif %}>{{ p.full_name }} ({{ p.mrn }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Doctor
+    <select name="doctor_id">
+      <option value="">Select a doctor</option>
+      {% for d in doctors %}
+      <option value="{{ d.id }}" {% if form.get('doctor_id')|string == d.id|string %}selected{% endif %}>{{ d.full_name }} · {{ d.department_name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Date and time
+    <input type="datetime-local" name="scheduled_at" value="{{ form.get('scheduled_at', '') }}">
+  </label>
+  <label>Reason
+    <input name="reason" value="{{ form.get('reason', '') }}">
+  </label>
+  <div class="form-actions">
+    <button type="submit">Book appointment</button>
+    <a href="{{ url_for('main.appointments_list') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit patient' if patient else 'Register patient' }}{% endblock %}
+{% block content %}
+<h1>{{ 'Edit patient' if patient else 'Register patient' }}</h1>
+<form method="post" class="card form-grid"
+      action="{{ url_for('main.patient_edit', patient_id=patient.id) if patient else url_for('main.patient_new') }}">
+  <label>Full name
+    <input name="full_name" value="{{ form.get('full_name', '') }}">
+  </label>
+  <label>Date of birth
+    <input type="date" name="date_of_birth" value="{{ form.get('date_of_birth', '') }}">
+  </label>
+  <label>Gender
+    <select name="gender">
+      <option value="">Select</option>
+      {% for g in GENDERS %}
+      <option value="{{ g }}" {% if form.get('gender') == g %}selected{% endif %}>{{ g }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Blood group
+    <select name="blood_group">
+      <option value="">Unknown</option>
+      {% for b in BLOOD_GROUPS %}
+      <option value="{{ b }}" {% if form.get('blood_group') == b %}selected{% endif %}>{{ b }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Phone
+    <input name="phone" value="{{ form.get('phone', '') }}">
+  </label>
+  <label>Email
+    <input name="email" value="{{ form.get('email', '') }}">
+  </label>
+  <label>Address
+    <input name="address" value="{{ form.get('address', '') }}">
+  </label>
+  <div class="form-actions">
+    <button type="submit">Save patient</button>
+    <a href="{{ url_for('main.patients_list') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Invoice {{ invoice.invoice_no }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Invoice {{ invoice.invoice_no }}</h1>
+  <span class="badge badge-{{ invoice.status }}">{{ invoice.status_label }}</span>
+</div>
+
+<div class="two-col">
+  <div class="card">
+    <dl class="details">
+      <dt>Patient</dt>
+      <dd><a href="{{ url_for('main.patient_detail', patient_id=invoice.patient_id) }}">{{ invoice.patient_name }}</a> <span class="muted">{{ invoice.patient_mrn }}</span></dd>
+      <dt>Description</dt><dd>{{ invoice.description }}</dd>
+      <dt>Issued</dt><dd>{{ invoice.created_at|replace("T", " ") }}</dd>
+      <dt>Total</dt><dd>{{ "%.2f"|format(invoice.amount) }}</dd>
+      <dt>Paid</dt><dd>{{ "%.2f"|format(invoice.paid) }}</dd>
+      <dt>Balance</dt><dd><strong>{{ "%.2f"|format(invoice.balance) }}</strong></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Record payment</h2>
+    <form method="post" class="form-grid" action="{{ url_for('main.invoice_pay', invoice_id=invoice.id) }}">
+      <label>Amount
+        <input type="number" step="0.01" min="0" name="amount">
+      </label>
+      <label>Method
+        <select name="method">
+          {% for m in PAYMENT_METHODS %}
+          <option value="{{ m }}">{{ m }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Reference
+        <input name="reference" placeholder="Receipt or transaction id">
+      </label>
+      <div class="form-actions">
+        <button type="submit">Record payment</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<h2>Payments</h2>
+<table>
+  <thead><tr><th>Paid at</th><th>Amount</th><th>Method</th><th>Reference</th></tr></thead>
+  <tbody>
+    {% for p in payments %}
+    <tr>
+      <td>{{ p.paid_at|replace("T", " ") }}</td>
+      <td>{{ "%.2f"|format(p.amount) }}</td>
+      <td>{{ p.method }}</td>
+      <td>{{ p.reference }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">No payments recorded yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
