@@ -1,9 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Visiting schedule{% endblock %}
+{% block title %}Doctor schedules{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>Visiting schedule</h1>
-  <a class="btn" href="{{ url_for('main.appointment_new') }}">Book appointment</a>
+  <div>
+    <h1>Doctor schedules</h1>
+    <span class="muted">Weekly visiting hours of each doctor. Patients book slots from these.</span>
+  </div>
+  <a class="btn" href="{{ url_for('main.visitation_schedule_new') }}">Add visiting hours</a>
 </div>
 
 <form method="get" class="inline-form">

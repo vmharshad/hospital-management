@@ -217,3 +217,43 @@ def test_invoice_payment_flow_over_http(client):
         follow_redirects=True,
     )
     assert b"Payment recorded." in response.data
+
+
+def test_schedule_overview_links_to_create_form(client):
+    page = client.get("/schedule").data
+    assert b"Add visiting hours" in page
+    assert b'href="/schedule/new"' in page
+
+
+def test_create_visiting_hours_from_overview(client, doctor_on_web):
+    form = client.get("/schedule/new")
+    assert form.status_code == 200
+    assert b"Dr. Priya Sharma" in form.data
+
+    created = client.post(
+        "/schedule/new",
+        data={"doctor_id": "1", "weekday": "4", "start_time": "16:00", "end_time": "17:00",
+              "slot_minutes": "30", "location": "Friday Clinic"},
+        follow_redirects=True,
+    )
+    assert b"Visiting hours added." in created.data
+    assert b"Friday Clinic" in created.data
+
+
+def test_create_visiting_hours_requires_doctor(client):
+    response = client.post(
+        "/schedule/new",
+        data={"doctor_id": "", "weekday": "0", "start_time": "09:00", "end_time": "10:00", "slot_minutes": "30"},
+    )
+    assert response.status_code == 400
+    assert b"Please choose a doctor." in response.data
+
+
+def test_doctor_schedules_and_patient_booking_are_separate(client):
+    schedules = client.get("/schedule").data
+    assert b"Doctor schedules" in schedules
+    assert b"Book appointment" not in schedules  # patient booking lives on its own page
+
+    booking = client.get("/appointments/new").data
+    assert b"Book patient appointment" in booking
+    assert b"/schedule/new" not in booking  # doctors' hours are not edited from the booking page

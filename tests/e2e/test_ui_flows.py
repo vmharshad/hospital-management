@@ -54,11 +54,11 @@ def test_dashboard_and_navigation(page, app_url):
     expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
 
     nav = page.locator("nav")
-    for label in ["Patients", "Doctors", "Visiting schedule", "Departments", "Appointments", "Billing"]:
+    for label in ["Patients", "Doctors", "Doctor schedules", "Departments", "Appointments", "Billing"]:
         expect(nav.get_by_role("link", name=label, exact=True)).to_be_visible()
 
-    nav.get_by_role("link", name="Visiting schedule", exact=True).click()
-    expect(page.get_by_role("heading", name="Visiting schedule")).to_be_visible()
+    nav.get_by_role("link", name="Doctor schedules", exact=True).click()
+    expect(page.get_by_role("heading", name="Doctor schedules")).to_be_visible()
 
 
 def test_patient_form_shows_validation_message(page, app_url):
@@ -145,3 +145,23 @@ def test_billing_flow(page, app_url):
     page.get_by_label("Method").select_option("Cash")
     page.get_by_role("button", name="Record payment").click()
     expect(page.get_by_text("already fully paid")).to_be_visible()
+
+
+def test_create_doctor_schedule_without_any_patient(page, app_url):
+    add_doctor(page, app_url, "Dr. E2E Visits", ["Neurology"])
+
+    page.goto(app_url + "/schedule")
+    page.get_by_role("link", name="Add visiting hours").click()
+    expect(page.get_by_role("heading", name="Add doctor visiting hours")).to_be_visible()
+    doctor_value = page.locator("select[name=doctor_id] option", has_text="Dr. E2E Visits").get_attribute("value")
+    page.locator("select[name=doctor_id]").select_option(doctor_value)
+    page.locator("select[name=weekday]").select_option(str(MONDAY))
+    page.locator("input[name=start_time]").fill("08:00")
+    page.locator("input[name=end_time]").fill("09:00")
+    page.locator("input[name=slot_minutes]").fill("15")
+    page.locator("input[name=location]").fill("Neuro Clinic 3")
+    page.get_by_role("button", name="Add visiting hours").click()
+
+    expect(page.get_by_text("Visiting hours added.")).to_be_visible()
+    expect(page.get_by_text("Neuro Clinic 3")).to_be_visible()
+    expect(page.get_by_text("Dr. E2E Visits")).to_be_visible()

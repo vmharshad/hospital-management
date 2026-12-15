@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Add doctor visiting hours{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Add doctor visiting hours</h1>
+  <a class="btn secondary" href="{{ url_for('main.visitation_schedule') }}">Back to doctor schedules</a>
+</div>
+{% if not doctors %}
+  <p class="muted">Add an active doctor first (Doctors → Add doctor), then set their visiting hours here.</p>
+{% else %}
+<form method="post" class="card form-grid" action="{{ url_for('main.visitation_schedule_new') }}">
+  <label>Doctor
+    <select name="doctor_id">
+      <option value="">Select a doctor</option>
+      {% for d in doctors %}
+      <option value="{{ d.id }}" {% if form.get('doctor_id')|string == d.id|string %}selected{% endif %}>{{ d.full_name }} · {{ d.department_names }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Day
+    <select name="weekday">
+      <option value="">Select a day</option>
+      {% for name in WEEKDAYS %}
+      <option value="{{ loop.index0 }}" {% if form.get('weekday')|string == loop.index0|string %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Start time
+    <input type="time" name="start_time" value="{{ form.get('start_time', '') }}">
+  </label>
+  <label>End time
+    <input type="time" name="end_time" value="{{ form.get('end_time', '') }}">
+  </label>
+  <label>Slot length (minutes)
+    <input type="number" min="5" max="240" step="5" name="slot_minutes" value="{{ form.get('slot_minutes', '15') }}">
+  </label>
+  <label>Location or room
+    <input name="location" value="{{ form.get('location', '') }}" placeholder="e.g. OPD Block B, Room 4">
+  </label>
+  <div class="form-actions">
+    <button type="submit">Add visiting hours</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

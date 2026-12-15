@@ -260,6 +260,33 @@ def visitation_schedule():
     )
 
 
+@bp.route("/schedule/new", methods=["GET", "POST"])
+def visitation_schedule_new():
+    """Create a visiting block for any doctor, picked from a list."""
+    error = None
+    status = 200
+    if request.method == "POST":
+        doctor_id = _int_or_none(request.form.get("doctor_id"))
+        try:
+            if doctor_id is None:
+                raise ValidationError("Please choose a doctor.")
+            services.add_schedule_block(doctor_id, request.form)
+        except ValidationError as exc:
+            error, status = str(exc), 400
+        else:
+            flash("Visiting hours added.", "success")
+            return redirect(url_for("main.visitation_schedule"))
+    return (
+        render_template(
+            "schedule_new.html",
+            doctors=services.list_doctors(active_only=True),
+            form=request.form if request.method == "POST" else {"slot_minutes": "15"},
+            error=error,
+        ),
+        status,
+    )
+
+
 @bp.route("/departments", methods=["GET", "POST"])
 def departments_list():
     if request.method == "POST":
