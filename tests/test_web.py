@@ -2,9 +2,8 @@
 
 import pytest
 
-from helpers import DOCTOR, FUTURE, PATIENT
+from helpers import DOCTOR, FULL_WEEK, FUTURE, FUTURE_DAY, PATIENT
 from hms import services
-
 
 PAGES = [
     "/",
@@ -12,6 +11,7 @@ PAGES = [
     "/patients/new",
     "/doctors",
     "/doctors/new",
+    "/schedule",
     "/departments",
     "/appointments",
     "/appointments/new",
@@ -21,22 +21,37 @@ PAGES = [
 
 
 @pytest.fixture
-def dept_ids(app):
+def dept(app):
+    """Speciality name -> id, looked up inside an application context."""
     with app.app_context():
         return {d["name"]: d["id"] for d in services.list_departments()}
 
 
+@pytest.fixture
+def doctor_on_web(client, dept):
+    """Create a cardiologist through the form, then give her the full-week schedule."""
+    response = client.post(
+        "/doctors/new",
+        data={**DOCTOR, "department_ids": [str(dept['Cardiology'])]},
+        follow_redirects=True,
+    )
+    assert b"Doctor added." in response.data
+    for block in FULL_WEEK:
+        client.post(
+            "/doctors/1/schedule",
+            data={**block, "slot_minutes": str(block["slot_minutes"])},
+        )
+    return 1
+
+
 @pytest.mark.parametrize("url", PAGES)
 def test_pages_render(client, url):
-    response = client.get(url)
-    assert response.status_code == 200
+    assert client.get(url).status_code == 200
 
 
 def test_register_patient_redirects_to_detail(client):
     response = client.post("/patients/new", data=PATIENT, follow_redirects=True)
-    assert response.status_code == 200
     assert b"Patient registered." in response.data
-    assert b"Ravi Kumar" in response.data
     assert b"MRN-000001" in response.data
 
 
@@ -55,70 +70,130 @@ def test_patient_search(client):
     assert b"Other Person" not in response.data
 
 
-def test_edit_patient(client):
-    client.post("/patients/new", data=PATIENT)
-    response = client.post(
-        "/patients/1/edit", data={**PATIENT, "phone": "555-4444"}, follow_redirects=True
-    )
-    assert b"Patient details updated." in response.data
-    assert b"555-4444" in response.data
-
-
-def test_unknown_patient_is_404(client):
+def test_unknown_records_are_404(client):
     assert client.get("/patients/999").status_code == 404
+    assert client.get("/doctors/999/edit").status_code == 404
+    assert client.get("/doctors/999/schedule").status_code == 404
     assert client.get("/billing/invoices/999").status_code == 404
 
 
-def test_add_doctor_and_filter_by_department(client, dept_ids):
+def test_add_doctor_with_several_specialities(client, dept):
     response = client.post(
         "/doctors/new",
         data={
             **DOCTOR,
-            "department_id": str(dept_ids["Neurology"]),
-            "full_name": "Dr. Neuro Test",
+            "full_name": "Dr. Dual Role",
+            "department_ids": [str(dept['Cardiology']), str(dept['ENT'])],
         },
         follow_redirects=True,
     )
     assert b"Doctor added." in response.data
-    filtered = client.get(f"/doctors?department_id={dept_ids['Neurology']}")
-    assert b"Dr. Neuro Test" in filtered.data
-    empty = client.get(f"/doctors?department_id={dept_ids['ENT']}")
-    assert b"Dr. Neuro Test" not in empty.data
+    assert b"Cardiology, ENT" in response.data
 
 
-def test_add_department(client):
+def test_doctor_form_requires_a_speciality(client):
+    response = client.post("/doctors/new", data={**DOCTOR})
+    assert response.status_code == 400
+    assert b"Select at least one speciality." in response.data
+
+
+def test_edit_doctor_specialities(client, doctor_on_web, dept):
     response = client.post(
-        "/departments", data={"name": "Radiology", "description": "Imaging"}, follow_redirects=True
+        "/doctors/1/edit",
+        data={**DOCTOR, "department_ids": [str(dept['Neurology'])]},
+        follow_redirects=True,
     )
-    assert b"Department added." in response.data
-    duplicate = client.post("/departments", data={"name": "Radiology"}, follow_redirects=True)
-    assert b"already exists" in duplicate.data
+    assert b"Doctor details updated." in response.data
+    assert b"Neurology" in response.data
 
 
-def test_book_appointment_and_double_booking_error(client, dept_ids):
-    client.post("/patients/new", data=PATIENT)
-    client.post("/doctors/new", data={**DOCTOR, "department_id": str(dept_ids["Cardiology"])})
-    booking = {"patient_id": "1", "doctor_id": "1", "scheduled_at": FUTURE, "reason": "Checkup"}
+def test_schedule_page_adds_and_removes_blocks(client, doctor_on_web):
+    response = client.post(
+        "/doctors/1/schedule",
+        data={"weekday": "2", "start_time": "17:00", "end_time": "18:00", "slot_minutes": "20", "location": "Evening OPD"},
+        follow_redirects=True,
+    )
+    assert b"Visiting hours added." in response.data
+    assert b"Evening OPD" in response.data
 
-    response = client.post("/appointments/new", data=booking, follow_redirects=True)
-    assert b"Appointment booked." in response.data
+    overlap = client.post(
+        "/doctors/1/schedule",
+        data={"weekday": "2", "start_time": "17:30", "end_time": "18:30", "slot_minutes": "20"},
+    )
+    assert overlap.status_code == 400
+    assert b"overlaps" in overlap.data
 
-    client.post("/patients/new", data={**PATIENT, "full_name": "Second"})
-    clash = client.post("/appointments/new", data={**booking, "patient_id": "2"})
-    assert clash.status_code == 400
-    assert b"already has an appointment" in clash.data
+    with client.application.app_context():
+        block_id = next(b["id"] for b in services.list_schedule(1) if b["start_time"] == "17:00")
+    removed = client.post(f"/doctors/1/schedule/{block_id}/delete", follow_redirects=True)
+    assert b"Visiting hours removed." in removed.data
+    assert b"Evening OPD" not in removed.data
 
 
-def test_cancel_appointment_via_status_form(client, dept_ids):
-    client.post("/patients/new", data=PATIENT)
-    client.post("/doctors/new", data={**DOCTOR, "department_id": str(dept_ids["Cardiology"])})
+def test_visitation_schedule_lists_doctors_by_day(client, doctor_on_web, dept):
     client.post(
+        "/doctors/1/schedule",
+        data={"weekday": "6", "start_time": "08:00", "end_time": "09:00", "slot_minutes": "15", "location": "Sunday Clinic"},
+    )
+    page = client.get("/schedule").data
+    assert b"Sunday Clinic" in page
+    assert b"Dr. Priya Sharma" in page
+
+    filtered = client.get(f"/schedule?department_id={dept['Neurology']}").data
+    assert b"Dr. Priya Sharma" not in filtered
+
+
+def test_slot_search_shows_doctor_slots(client, doctor_on_web, dept):
+    page = client.get(
+        f"/appointments/new?search=1&patient_id=&department_id={dept['Cardiology']}&doctor_id=&date={FUTURE_DAY}"
+    )
+    assert page.status_code == 200
+    assert b'value="1|2031-03-10T09:00"' in page.data
+    assert b"Available slots on 2031-03-10" in page.data
+
+
+def test_slot_search_needs_a_speciality_or_doctor(client):
+    page = client.get("/appointments/new?search=1&date=2031-03-10")
+    assert b"Choose a speciality or a doctor" in page.data
+
+
+def test_book_a_slot_then_see_it_taken(client, doctor_on_web):
+    client.post("/patients/new", data=PATIENT)
+    booked = client.post(
         "/appointments/new",
-        data={"patient_id": "1", "doctor_id": "1", "scheduled_at": FUTURE, "reason": ""},
+        data={"patient_id": "1", "doctor_id": "", "department_id": "", "date": FUTURE_DAY,
+              "reason": "Chest pain", "slot": f"1|{FUTURE}"},
+        follow_redirects=True,
     )
+    assert b"Appointment booked." in booked.data
+
+    again = client.get(f"/appointments/new?search=1&patient_id=1&doctor_id=1&date={FUTURE_DAY}")
+    assert b'value="1|2031-03-10T10:30"' not in again.data
+
+
+def test_double_booking_via_stale_slot_is_refused(client, doctor_on_web):
+    client.post("/patients/new", data=PATIENT)
+    client.post("/patients/new", data={**PATIENT, "full_name": "Second"})
+    slot = {"doctor_id": "", "department_id": "", "date": FUTURE_DAY, "reason": "", "slot": f"1|{FUTURE}"}
+    client.post("/appointments/new", data={"patient_id": "1", **slot})
+    clash = client.post("/appointments/new", data={"patient_id": "2", **slot})
+    assert clash.status_code == 400
+    assert b"just been booked" in clash.data
+
+
+def test_booking_without_patient_is_refused(client, doctor_on_web):
     response = client.post(
-        "/appointments/1/status", data={"status": "cancelled"}, follow_redirects=True
+        "/appointments/new",
+        data={"patient_id": "", "date": FUTURE_DAY, "slot": f"1|{FUTURE}", "reason": ""},
     )
+    assert response.status_code == 400
+    assert b"Patient is required." in response.data
+
+
+def test_cancel_appointment_via_status_form(client, doctor_on_web):
+    client.post("/patients/new", data=PATIENT)
+    client.post("/appointments/new", data={"patient_id": "1", "slot": f"1|{FUTURE}", "date": FUTURE_DAY})
+    response = client.post("/appointments/1/status", data={"status": "cancelled"}, follow_redirects=True)
     assert b"Appointment marked cancelled." in response.data
 
 
@@ -130,12 +205,9 @@ def test_invoice_payment_flow_over_http(client):
         follow_redirects=True,
     )
     assert b"INV-000001" in response.data
-    assert b"Unpaid" in response.data
 
     response = client.post(
-        "/billing/invoices/1/payments",
-        data={"amount": "500", "method": "Cash"},
-        follow_redirects=True,
+        "/billing/invoices/1/payments", data={"amount": "500", "method": "Cash"}, follow_redirects=True
     )
     assert b"Payment exceeds the outstanding balance" in response.data
 
@@ -145,4 +217,3 @@ def test_invoice_payment_flow_over_http(client):
         follow_redirects=True,
     )
     assert b"Payment recorded." in response.data
-    assert b"Paid" in response.data

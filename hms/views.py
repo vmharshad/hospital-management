@@ -20,6 +20,7 @@ from .services import (
     GENDERS,
     INVOICE_STATUSES,
     PAYMENT_METHODS,
+    WEEKDAYS,
     ValidationError,
 )
 
@@ -34,15 +35,23 @@ def inject_constants():
         "BLOOD_GROUPS": BLOOD_GROUPS,
         "PAYMENT_METHODS": PAYMENT_METHODS,
         "APPOINTMENT_STATUSES": APPOINTMENT_STATUSES,
+        "WEEKDAYS": WEEKDAYS,
         "today": date.today().isoformat(),
     }
 
 
-def _appointment_choices():
-    return {
-        "patients": services.list_patients(),
-        "doctors": services.list_doctors(active_only=True),
-    }
+def _int_or_none(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_day(value):
+    try:
+        return date.fromisoformat(str(value or ""))
+    except ValueError:
+        return None
 
 
 def _invoice_choices():
@@ -140,8 +149,20 @@ def patient_edit(patient_id):
 
 
 # --------------------------------------------------------------------------
-# Doctors and departments
+# Doctors
 # --------------------------------------------------------------------------
+
+def _doctor_form(form, doctor, selected_ids, error=None, status=200):
+    body = render_template(
+        "doctors/form.html",
+        form=form,
+        doctor=doctor,
+        departments=services.list_departments(),
+        selected_department_ids=selected_ids,
+        error=error,
+    )
+    return (body, status) if status != 200 else body
+
 
 @bp.route("/doctors")
 def doctors_list():
@@ -160,25 +181,11 @@ def doctor_new():
         try:
             services.create_doctor(request.form)
         except ValidationError as exc:
-            return (
-                render_template(
-                    "doctors/form.html",
-                    form=request.form,
-                    doctor=None,
-                    departments=services.list_departments(),
-                    error=str(exc),
-                ),
-                400,
-            )
+            selected = [_int_or_none(v) for v in request.form.getlist("department_ids")]
+            return _doctor_form(request.form, None, selected, str(exc), 400)
         flash("Doctor added.", "success")
         return redirect(url_for("main.doctors_list"))
-    return render_template(
-        "doctors/form.html",
-        form={"active": "on"},
-        doctor=None,
-        departments=services.list_departments(),
-        error=None,
-    )
+    return _doctor_form({"active": "on"}, None, [])
 
 
 @bp.route("/doctors/<int:doctor_id>/edit", methods=["GET", "POST"])
@@ -190,24 +197,66 @@ def doctor_edit(doctor_id):
         try:
             services.update_doctor(doctor_id, request.form)
         except ValidationError as exc:
-            return (
-                render_template(
-                    "doctors/form.html",
-                    form=request.form,
-                    doctor=doctor,
-                    departments=services.list_departments(),
-                    error=str(exc),
-                ),
-                400,
-            )
+            selected = [_int_or_none(v) for v in request.form.getlist("department_ids")]
+            return _doctor_form(request.form, doctor, selected, str(exc), 400)
         flash("Doctor details updated.", "success")
         return redirect(url_for("main.doctors_list"))
+    return _doctor_form(
+        dict(doctor), doctor, services.doctor_department_ids(doctor_id)
+    )
+
+
+@bp.route("/doctors/<int:doctor_id>/schedule", methods=["GET", "POST"])
+def doctor_schedule(doctor_id):
+    doctor = services.get_doctor(doctor_id)
+    if doctor is None:
+        abort(404)
+    error = None
+    if request.method == "POST":
+        try:
+            services.add_schedule_block(doctor_id, request.form)
+        except ValidationError as exc:
+            error = str(exc)
+            status = 400
+        else:
+            flash("Visiting hours added.", "success")
+            return redirect(url_for("main.doctor_schedule", doctor_id=doctor_id))
+    else:
+        status = 200
+    return (
+        render_template(
+            "doctors/schedule.html",
+            doctor=doctor,
+            blocks=services.list_schedule(doctor_id),
+            form=request.form if request.method == "POST" else {"slot_minutes": "15"},
+            error=error,
+        ),
+        status,
+    )
+
+
+@bp.route("/doctors/<int:doctor_id>/schedule/<int:block_id>/delete", methods=["POST"])
+def doctor_schedule_delete(doctor_id, block_id):
+    if services.delete_schedule_block(doctor_id, block_id):
+        flash("Visiting hours removed.", "success")
+    else:
+        flash("That visiting block no longer exists.", "error")
+    return redirect(url_for("main.doctor_schedule", doctor_id=doctor_id))
+
+
+@bp.route("/schedule")
+def visitation_schedule():
+    department_id = request.args.get("department_id", type=int)
+    blocks = services.weekly_schedule(department_id=department_id)
+    grouped = [
+        (name, [b for b in blocks if b["weekday"] == index])
+        for index, name in enumerate(WEEKDAYS)
+    ]
     return render_template(
-        "doctors/form.html",
-        form=dict(doctor),
-        doctor=doctor,
+        "schedule.html",
+        grouped=grouped,
         departments=services.list_departments(),
-        error=None,
+        selected_department=department_id,
     )
 
 
@@ -229,8 +278,44 @@ def departments_list():
 
 
 # --------------------------------------------------------------------------
-# Appointments
+# Appointments (booked from doctors' visiting slots)
 # --------------------------------------------------------------------------
+
+def _render_booking(form, error=None, status=200):
+    patient_id = _int_or_none(form.get("patient_id"))
+    department_id = _int_or_none(form.get("department_id"))
+    doctor_id = _int_or_none(form.get("doctor_id"))
+    day = _parse_day(form.get("date"))
+
+    # Slots are only searched when the "Show available slots" button was used,
+    # or when a booking attempt is being re-rendered with its slot list.
+    searching = request.method == "POST" or "search" in request.args
+    slots = None
+    if searching:
+        if day is None:
+            error = error or "Please choose a date."
+        elif not (doctor_id or department_id):
+            error = error or "Choose a speciality or a doctor to see available slots."
+        else:
+            slots = services.available_slots(
+                day, doctor_id=doctor_id, department_id=None if doctor_id else department_id
+            )
+
+    body = render_template(
+        "appointments/form.html",
+        form=form,
+        patients=services.list_patients(),
+        doctors=services.list_doctors(active_only=True),
+        departments=services.list_departments(),
+        patient_id=patient_id,
+        department_id=department_id,
+        doctor_id=doctor_id,
+        day=day.isoformat() if day else form.get("date", date.today().isoformat()),
+        slots=slots,
+        error=error,
+    )
+    return (body, status) if status != 200 else body
+
 
 @bp.route("/appointments")
 def appointments_list():
@@ -247,23 +332,22 @@ def appointments_list():
 @bp.route("/appointments/new", methods=["GET", "POST"])
 def appointment_new():
     if request.method == "POST":
+        # The slot button carries "doctor_id|YYYY-MM-DDTHH:MM".
+        doctor_part, _, when = request.form.get("slot", "").partition("|")
         try:
-            services.create_appointment(request.form)
-        except ValidationError as exc:
-            return (
-                render_template(
-                    "appointments/form.html",
-                    form=request.form,
-                    error=str(exc),
-                    **_appointment_choices(),
-                ),
-                400,
+            services.create_appointment(
+                {
+                    "patient_id": request.form.get("patient_id"),
+                    "doctor_id": doctor_part,
+                    "scheduled_at": when,
+                    "reason": request.form.get("reason", ""),
+                }
             )
+        except ValidationError as exc:
+            return _render_booking(request.form, error=str(exc), status=400)
         flash("Appointment booked.", "success")
         return redirect(url_for("main.appointments_list"))
-    return render_template(
-        "appointments/form.html", form={}, error=None, **_appointment_choices()
-    )
+    return _render_booking(request.args)
 
 
 @bp.route("/appointments/<int:appointment_id>/status", methods=["POST"])
@@ -382,6 +466,28 @@ def api_get_patient(patient_id):
 def api_list_doctors():
     active_only = request.args.get("active") == "1"
     return jsonify([dict(d) for d in services.list_doctors(active_only=active_only)])
+
+
+@api_bp.get("/doctors/<int:doctor_id>/schedule")
+def api_doctor_schedule(doctor_id):
+    if services.get_doctor(doctor_id) is None:
+        return jsonify(error="Doctor not found."), 404
+    return jsonify([dict(b) for b in services.list_schedule(doctor_id)])
+
+
+@api_bp.get("/slots")
+def api_slots():
+    day = _parse_day(request.args.get("date"))
+    if day is None:
+        return jsonify(error="Please give a date as YYYY-MM-DD."), 400
+    doctor_id = request.args.get("doctor_id", type=int)
+    department_id = request.args.get("department_id", type=int)
+    if not doctor_id and not department_id:
+        return jsonify(error="Give a doctor_id or department_id."), 400
+    slots = services.available_slots(
+        day, doctor_id=doctor_id, department_id=None if doctor_id else department_id
+    )
+    return jsonify(slots)
 
 
 @api_bp.post("/invoices")

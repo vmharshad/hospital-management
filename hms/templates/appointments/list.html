@@ -27,7 +27,7 @@
     <tr>
       <td>{{ a.scheduled_at|replace("T", " ") }}</td>
       <td>{{ a.patient_name }} <span class="muted">{{ a.patient_mrn }}</span></td>
-      <td>{{ a.doctor_name }}<br><span class="muted">{{ a.department_name }}</span></td>
+      <td>{{ a.doctor_name }}<br><span class="muted">{{ a.department_names }}</span></td>
       <td>{{ a.reason }}</td>
       <td><span class="badge badge-{{ a.status }}">{{ a.status|capitalize }}</span></td>
       <td>

@@ -21,9 +21,25 @@ DOCTOR = {
     "active": "on",
 }
 
-# Far enough in the future that tests never hit the "must be in the future" rule.
+# Visits every day, 09:00-13:00 in 30-minute slots.
+FULL_WEEK = [
+    {"weekday": day, "start_time": "09:00", "end_time": "13:00", "slot_minutes": 30, "location": "Ward A"}
+    for day in range(7)
+]
+
+# A Monday (weekday 0). Far enough ahead that tests never hit the "past" rule.
+FUTURE_DAY = "2031-03-10"
 FUTURE = "2031-03-10T10:30"
 
 
-def department_id(name):
-    return next(d["id"] for d in services.list_departments() if d["name"] == name)
+def speciality_ids(*names):
+    """Translate speciality names to ids using the seeded departments."""
+    from hms.services import list_departments
+
+    lookup = {d["name"]: d["id"] for d in list_departments()}
+    return [lookup[name] for name in names]
+
+
+def doctor_data(*specialities, **overrides):
+    """Form-style data for a doctor practising in the named specialities."""
+    return {**DOCTOR, "department_ids": speciality_ids(*specialities), **overrides}

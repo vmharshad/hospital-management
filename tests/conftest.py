@@ -1,6 +1,6 @@
 import pytest
 
-from helpers import DOCTOR, PATIENT, department_id
+from helpers import FULL_WEEK, PATIENT, doctor_data
 from hms import create_app, services
 
 
@@ -29,4 +29,8 @@ def patient_id(ctx):
 
 @pytest.fixture
 def doctor_id(ctx):
-    return services.create_doctor({**DOCTOR, "department_id": department_id("Cardiology")})
+    """A cardiologist who visits every day, 09:00-13:00 in 30-minute slots."""
+    doctor = services.create_doctor(doctor_data("Cardiology"))
+    for block in FULL_WEEK:
+        services.add_schedule_block(doctor, block)
+    return doctor

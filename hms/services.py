@@ -7,7 +7,7 @@ when a rule is broken. Keep HTTP concerns out of this module.
 
 import math
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 
 from .db import get_db
 
@@ -23,17 +23,15 @@ INVOICE_STATUS_LABELS = {
 }
 EPSILON = 0.005
 
-_DOCTOR_SELECT = (
-    "SELECT d.*, dep.name AS department_name "
-    "FROM doctors d JOIN departments dep ON dep.id = d.department_id"
-)
 _APPOINTMENT_SELECT = (
     "SELECT a.*, p.full_name AS patient_name, p.mrn AS patient_mrn, "
-    "d.full_name AS doctor_name, dep.name AS department_name "
+    "d.full_name AS doctor_name, "
+    "(SELECT GROUP_CONCAT(name, ', ') FROM (SELECT dep.name AS name "
+    "FROM doctor_departments dd JOIN departments dep ON dep.id = dd.department_id "
+    "WHERE dd.doctor_id = d.id ORDER BY dep.name)) AS department_names "
     "FROM appointments a "
     "JOIN patients p ON p.id = a.patient_id "
-    "JOIN doctors d ON d.id = a.doctor_id "
-    "JOIN departments dep ON dep.id = d.department_id"
+    "JOIN doctors d ON d.id = a.doctor_id"
 )
 _INVOICE_SELECT = (
     "SELECT i.*, p.full_name AS patient_name, p.mrn AS patient_mrn, "
@@ -200,17 +198,23 @@ def list_patients(search=""):
 
 
 # --------------------------------------------------------------------------
-# Doctors
+# Doctors and their specialities
 # --------------------------------------------------------------------------
+
+# Department names are aggregated per doctor so list views can show them.
+_DOCTOR_SELECT = (
+    "SELECT d.*, COALESCE((SELECT GROUP_CONCAT(name, ', ') FROM ("
+    "SELECT dep.name AS name FROM doctor_departments dd "
+    "JOIN departments dep ON dep.id = dd.department_id "
+    "WHERE dd.doctor_id = d.id ORDER BY dep.name)), '') AS department_names "
+    "FROM doctors d"
+)
+
 
 def _doctor_values(data):
     full_name = _str(data, "full_name", "Full name", required=True)
-    department_id = _id(data.get("department_id"), "Department")
-    if get_department(department_id) is None:
-        raise ValidationError("Please choose a valid department.")
     return {
         "full_name": full_name,
-        "department_id": department_id,
         "specialization": _str(data, "specialization"),
         "phone": _str(data, "phone"),
         "email": _email(_str(data, "email")),
@@ -221,28 +225,55 @@ def _doctor_values(data):
     }
 
 
+def _department_ids(data):
+    """Read one or more speciality ids from form data, a dict or a list."""
+    if hasattr(data, "getlist"):
+        raw = data.getlist("department_ids")
+    else:
+        raw = data.get("department_ids") or []
+    if isinstance(raw, (str, int)):
+        raw = [raw]
+    ids = sorted({_id(value, "Speciality") for value in raw if str(value).strip() != ""})
+    if not ids:
+        raise ValidationError("Select at least one speciality.")
+    if any(get_department(dept_id) is None for dept_id in ids):
+        raise ValidationError("Please choose valid specialities.")
+    return ids
+
+
+def _set_doctor_departments(db, doctor_id, department_ids):
+    db.execute("DELETE FROM doctor_departments WHERE doctor_id = ?", (doctor_id,))
+    db.executemany(
+        "INSERT INTO doctor_departments (doctor_id, department_id) VALUES (?, ?)",
+        [(doctor_id, dept_id) for dept_id in department_ids],
+    )
+
+
 def create_doctor(data):
     values = _doctor_values(data)
+    department_ids = _department_ids(data)
     columns = ", ".join(values)
     placeholders = ", ".join(f":{column}" for column in values)
     db = get_db()
-    cur = db.execute(
-        f"INSERT INTO doctors ({columns}) VALUES ({placeholders})", values
-    )
+    cur = db.execute(f"INSERT INTO doctors ({columns}) VALUES ({placeholders})", values)
+    doctor_id = cur.lastrowid
+    _set_doctor_departments(db, doctor_id, department_ids)
     db.commit()
-    return cur.lastrowid
+    return doctor_id
 
 
 def update_doctor(doctor_id, data):
     if get_doctor(doctor_id) is None:
         return False
     values = _doctor_values(data)
+    department_ids = _department_ids(data)
     assignments = ", ".join(f"{column} = :{column}" for column in values)
     db = get_db()
     db.execute(
         f"UPDATE doctors SET {assignments} WHERE id = :id",
         {**values, "id": doctor_id},
     )
+    _set_doctor_departments(db, doctor_id, department_ids)
     db.commit()
     return True
 
@@ -253,11 +284,21 @@ def get_doctor(doctor_id):
     ).fetchone()
 
 
+def doctor_department_ids(doctor_id):
+    rows = get_db().execute(
+        "SELECT department_id FROM doctor_departments WHERE doctor_id = ? ORDER BY department_id",
+        (doctor_id,),
+    ).fetchall()
+    return [row["department_id"] for row in rows]
+
+
 def list_doctors(department_id=None, active_only=False):
     sql = _DOCTOR_SELECT
     clauses, params = [], []
     if department_id:
-        clauses.append("d.department_id = ?")
+        clauses.append(
+            "d.id IN (SELECT doctor_id FROM doctor_departments WHERE department_id = ?)"
+        )
         params.append(department_id)
     if active_only:
         clauses.append("d.active = 1")
@@ -265,6 +306,190 @@ def list_doctors(department_id=None, active_only=False):
         sql += " WHERE " + " AND ".join(clauses)
     sql += " ORDER BY d.full_name"
     return get_db().execute(sql, params).fetchall()
+
+
+# --------------------------------------------------------------------------
+# Weekly visiting schedule
+# --------------------------------------------------------------------------
+
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _clock(value, label):
+    try:
+        parsed = datetime.strptime(str(value or "").strip(), "%H:%M")
+    except ValueError:
+        raise ValidationError(f"{label} must be a time such as 09:30.")
+    return parsed.strftime("%H:%M")
+
+
+def _minutes(clock):
+    hours, minutes = clock.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def _schedule_values(data):
+    try:
+        weekday = int(data.get("weekday"))
+    except (TypeError, ValueError):
+        raise ValidationError("Please choose a weekday.")
+    if not 0 <= weekday <= 6:
+        raise ValidationError("Please choose a valid weekday.")
+    start = _clock(data.get("start_time"), "Start time")
+    end = _clock(data.get("end_time"), "End time")
+    if _minutes(start) >= _minutes(end):
+        raise ValidationError("End time must be after the start time.")
+    try:
+        slot = int(data.get("slot_minutes") or 15)
+    except (TypeError, ValueError):
+        raise ValidationError("Slot length must be a whole number of minutes.")
+    if not 5 <= slot <= 240:
+        raise ValidationError("Slot length must be between 5 and 240 minutes.")
+    if _minutes(end) - _minutes(start) < slot:
+        raise ValidationError("The visiting window is shorter than one appointment slot.")
+    return {
+        "weekday": weekday,
+        "start_time": start,
+        "end_time": end,
+        "slot_minutes": slot,
+        "location": _str(data, "location"),
+    }
+
+
+def add_schedule_block(doctor_id, data):
+    if get_doctor(doctor_id) is None:
+        raise ValidationError("Doctor not found.")
+    values = _schedule_values(data)
+    db = get_db()
+    overlap = db.execute(
+        "SELECT 1 FROM doctor_schedules WHERE doctor_id = :doctor_id "
+        "AND weekday = :weekday AND start_time < :end_time AND :start_time < end_time",
+        {"doctor_id": doctor_id, **values},
+    ).fetchone()
+    if overlap:
+        raise ValidationError("This overlaps another visiting block on the same day.")
+    cur = db.execute(
+        "INSERT INTO doctor_schedules (doctor_id, weekday, start_time, end_time, "
+        "slot_minutes, location) VALUES (:doctor_id, :weekday, :start_time, :end_time, "
+        ":slot_minutes, :location)",
+        {"doctor_id": doctor_id, **values},
+    )
+    db.commit()
+    return cur.lastrowid
+
+
+def list_schedule(doctor_id):
+    return get_db().execute(
+        "SELECT * FROM doctor_schedules WHERE doctor_id = ? ORDER BY weekday, start_time",
+        (doctor_id,),
+    ).fetchall()
+
+
+def delete_schedule_block(doctor_id, block_id):
+    db = get_db()
+    cur = db.execute(
+        "DELETE FROM doctor_schedules WHERE id = ? AND doctor_id = ?", (block_id, doctor_id)
+    )
+    db.commit()
+    return cur.rowcount > 0
+
+
+def weekly_schedule(department_id=None):
+    """Every visiting block across doctors, for the weekly overview page."""
+    sql = (
+        "SELECT s.*, d.full_name AS doctor_name, d.active AS doctor_active, "
+        "d.specialization AS specialization, "
+        "(SELECT GROUP_CONCAT(name, ', ') FROM (SELECT dep.name AS name "
+        "FROM doctor_departments dd JOIN departments dep ON dep.id = dd.department_id "
+        "WHERE dd.doctor_id = d.id ORDER BY dep.name)) AS department_names "
+        "FROM doctor_schedules s JOIN doctors d ON d.id = s.doctor_id"
+    )
+    params = []
+    if department_id:
+        sql += " WHERE d.id IN (SELECT doctor_id FROM doctor_departments WHERE department_id = ?)"
+        params.append(department_id)
+    sql += " ORDER BY s.weekday, s.start_time, d.full_name"
+    return get_db().execute(sql, params).fetchall()
+
+
+def _slots_for_block(block, day):
+    """Yield the datetime of every appointment slot in one visiting block on a given day."""
+    start = _minutes(block["start_time"])
+    end = _minutes(block["end_time"])
+    step = block["slot_minutes"]
+    midnight = datetime.combine(day, time(0, 0))
+    for minute in range(start, end - step + 1, step):
+        yield midnight + timedelta(minutes=minute)
+
+
+def _blocks_on(doctor_id, day):
+    return get_db().execute(
+        "SELECT * FROM doctor_schedules WHERE doctor_id = ? AND weekday = ? "
+        "ORDER BY start_time",
+        (doctor_id, day.weekday()),
+    ).fetchall()
+
+
+def _is_visiting_slot(doctor_id, when):
+    """True when the doctor visits at `when` and that time starts a slot in a block."""
+    minute_of_day = when.hour * 60 + when.minute
+    for block in _blocks_on(doctor_id, when.date()):
+        start = _minutes(block["start_time"])
+        end = _minutes(block["end_time"])
+        step = block["slot_minutes"]
+        if start <= minute_of_day and minute_of_day + step <= end and (minute_of_day - start) % step == 0:
+            return True
+    return False
+
+
+def available_slots(day, doctor_id=None, department_id=None):
+    """Free appointment slots on `day`, earliest first.
+
+    Filters to one doctor, or to every active doctor in a speciality. Slots in
+    the past and slots already booked are left out.
+    """
+    db = get_db()
+    doctors_sql = "SELECT id, full_name FROM doctors WHERE active = 1"
+    params = []
+    if doctor_id:
+        doctors_sql += " AND id = ?"
+        params.append(doctor_id)
+    if department_id:
+        doctors_sql += " AND id IN (SELECT doctor_id FROM doctor_departments WHERE department_id = ?)"
+        params.append(department_id)
+    doctors = db.execute(doctors_sql, params).fetchall()
+    if not doctors:
+        return []
+
+    prefix = f"{day.isoformat()}%"
+    booked = {
+        (row["doctor_id"], row["scheduled_at"])
+        for row in db.execute(
+            "SELECT doctor_id, scheduled_at FROM appointments "
+            "WHERE status = 'scheduled' AND scheduled_at LIKE ?",
+            (prefix,),
+        )
+    }
+    now = datetime.now().replace(second=0, microsecond=0)
+
+    slots = []
+    for doctor in doctors:
+        for block in _blocks_on(doctor["id"], day):
+            for when in _slots_for_block(block, day):
+                iso = when.isoformat(timespec="minutes")
+                if when < now or (doctor["id"], iso) in booked:
+                    continue
+                slots.append(
+                    {
+                        "doctor_id": doctor["id"],
+                        "doctor_name": doctor["full_name"],
+                        "scheduled_at": iso,
+                        "time": when.strftime("%H:%M"),
+                        "location": block["location"],
+                    }
+                )
+    slots.sort(key=lambda slot: (slot["scheduled_at"], slot["doctor_name"]))
+    return slots
 
 
 # --------------------------------------------------------------------------
@@ -280,6 +505,7 @@ def _parse_datetime(value):
 
 
 def create_appointment(data):
+    """Book one slot. The slot must come from the doctor's visiting schedule."""
     patient_id = _id(data.get("patient_id"), "Patient")
     doctor_id = _id(data.get("doctor_id"), "Doctor")
     if get_patient(patient_id) is None:
@@ -291,6 +517,11 @@ def create_appointment(data):
     when = _parse_datetime(data.get("scheduled_at"))
     if when < datetime.now().replace(second=0, microsecond=0):
         raise ValidationError("Appointments must be scheduled in the future.")
+    if not _is_visiting_slot(doctor_id, when):
+        raise ValidationError(
+            f"{doctor['full_name']} does not have a visiting slot at that time. "
+            "Please pick one of the available slots."
+        )
     scheduled = when.isoformat(timespec="minutes")
 
     db = get_db()
@@ -300,7 +531,7 @@ def create_appointment(data):
         (doctor_id, scheduled),
     ).fetchone()
     if clash:
-        raise ValidationError("This doctor already has an appointment at that time.")
+        raise ValidationError("That slot has just been booked. Please choose another.")
 
     cur = db.execute(
         "INSERT INTO appointments (patient_id, doctor_id, scheduled_at, reason) "

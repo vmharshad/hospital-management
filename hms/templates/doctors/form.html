@@ -7,15 +7,18 @@
   <label>Full name
     <input name="full_name" value="{{ form.get('full_name', '') }}">
   </label>
-  <label>Department
-    <select name="department_id">
-      <option value="">Select a department</option>
-      {% for d in departments %}
-      <option value="{{ d.id }}" {% if form.get('department_id')|string == d.id|string %}selected{% endif %}>{{ d.name }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label>Specialization
+  <fieldset class="specialities">
+    <legend>Specialities</legend>
+    <p class="muted">A doctor can practise in more than one speciality.</p>
+    {% for d in departments %}
+    <label class="check">
+      <input type="checkbox" name="department_ids" value="{{ d.id }}"
+             {% if d.id in selected_department_ids %}checked{% endif %}>
+      {{ d.name }}
+    </label>
+    {% endfor %}
+  </fieldset>
+  <label>Specialization / title
     <input name="specialization" value="{{ form.get('specialization', '') }}">
   </label>
   <label>Consultation fee
@@ -27,8 +30,9 @@
   <label>Email
     <input name="email" value="{{ form.get('email', '') }}">
   </label>
-  <label>
-    <span><input type="checkbox" name="active" {% if form.get('active') %}checked{% endif %}> Active (accepts bookings)</span>
+  <label class="check">
+    <input type="checkbox" name="active" {% if form.get('active') %}checked{% endif %}>
+    Active (accepts bookings)
   </label>
   <div class="form-actions">
     <button type="submit">Save doctor</button>

@@ -14,12 +14,29 @@ CREATE TABLE IF NOT EXISTS departments (
 CREATE TABLE IF NOT EXISTS doctors (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     full_name        TEXT NOT NULL,
-    department_id    INTEGER NOT NULL REFERENCES departments(id),
     specialization   TEXT NOT NULL DEFAULT '',
     phone            TEXT NOT NULL DEFAULT '',
     email            TEXT NOT NULL DEFAULT '',
     consultation_fee REAL NOT NULL DEFAULT 0,
     active           INTEGER NOT NULL DEFAULT 1
+);
+
+-- A doctor can practise in several specialities (departments).
+CREATE TABLE IF NOT EXISTS doctor_departments (
+    doctor_id     INTEGER NOT NULL REFERENCES doctors(id),
+    department_id INTEGER NOT NULL REFERENCES departments(id),
+    PRIMARY KEY (doctor_id, department_id)
+);
+
+-- Weekly visiting hours. weekday: 0 = Monday ... 6 = Sunday.
+CREATE TABLE IF NOT EXISTS doctor_schedules (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    doctor_id    INTEGER NOT NULL REFERENCES doctors(id),
+    weekday      INTEGER NOT NULL,
+    start_time   TEXT NOT NULL,
+    end_time     TEXT NOT NULL,
+    slot_minutes INTEGER NOT NULL DEFAULT 15,
+    location     TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS patients (
@@ -94,10 +111,47 @@ def close_db(_exc=None):
         conn.close()
 
 
+def _migrate_doctor_department_column(conn):
+    """Older databases stored one speciality per doctor in doctors.department_id.
+
+    Move each doctor's speciality into doctor_departments, then rebuild the
+    doctors table without that column.
+    """
+    columns = [row["name"] for row in conn.execute("PRAGMA table_info(doctors)")]
+    if "department_id" not in columns:
+        return
+    conn.execute(
+        "INSERT OR IGNORE INTO doctor_departments (doctor_id, department_id) "
+        "SELECT id, department_id FROM doctors"
+    )
+    conn.executescript(
+        """
+        CREATE TABLE doctors_new (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            full_name        TEXT NOT NULL,
+            specialization   TEXT NOT NULL DEFAULT '',
+            phone            TEXT NOT NULL DEFAULT '',
+            email            TEXT NOT NULL DEFAULT '',
+            consultation_fee REAL NOT NULL DEFAULT 0,
+            active           INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT INTO doctors_new (id, full_name, specialization, phone, email,
+                                 consultation_fee, active)
+            SELECT id, full_name, specialization, phone, email,
+                   consultation_fee, active FROM doctors;
+        DROP TABLE doctors;
+        ALTER TABLE doctors_new RENAME TO doctors;
+        """
+    )
+
+
 def init_db():
-    """Create tables and seed the default departments on an empty database."""
+    """Create tables, migrate older schemas, and seed departments on an empty database."""
     conn = get_db()
     conn.executescript(SCHEMA)
+    conn.execute("PRAGMA foreign_keys = OFF")
+    _migrate_doctor_department_column(conn)
+    conn.execute("PRAGMA foreign_keys = ON")
     count = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
     if count == 0:
         conn.executemany(

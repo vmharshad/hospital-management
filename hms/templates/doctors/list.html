@@ -26,7 +26,7 @@
     {% for d in doctors %}
     <tr>
       <td>{{ d.full_name }}</td>
-      <td>{{ d.department_name }}</td>
+      <td>{{ d.department_names }}</td>
       <td>{{ d.specialization }}</td>
       <td>{{ "%.2f"|format(d.consultation_fee) }}</td>
       <td>{% if d.active %}<span class="badge badge-completed">Active</span>{% else %}<span class="badge badge-cancelled">Inactive</span>{% endif %}</td>

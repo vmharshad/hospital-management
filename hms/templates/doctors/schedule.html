@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Visiting hours · {{ doctor.full_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Visiting hours</h1>
+    <span class="muted">{{ doctor.full_name }} · {{ doctor.department_names }}</span>
+  </div>
+  <a class="btn secondary" href="{{ url_for('main.doctors_list') }}">Back to doctors</a>
+</div>
+
+<h2>Weekly visiting blocks</h2>
+<table>
+  <thead>
+    <tr><th>Day</th><th>From</th><th>To</th><th>Slot length</th><th>Location</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for b in blocks %}
+    <tr>
+      <td>{{ WEEKDAYS[b.weekday] }}</td>
+      <td>{{ b.start_time }}</td>
+      <td>{{ b.end_time }}</td>
+      <td>{{ b.slot_minutes }} min</td>
+      <td>{{ b.location or '-' }}</td>
+      <td>
+        <form method="post" action="{{ url_for('main.doctor_schedule_delete', doctor_id=doctor.id, block_id=b.id) }}">
+          <button type="submit" class="secondary">Remove</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">No visiting hours yet. Add the days this doctor visits below.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>Add visiting hours</h2>
+<form method="post" class="card form-grid" action="{{ url_for('main.doctor_schedule', doctor_id=doctor.id) }}">
+  <label>Day
+    <select name="weekday">
+      <option value="">Select a day</option>
+      {% for name in WEEKDAYS %}
+      <option value="{{ loop.index0 }}" {% if form.get('weekday')|string == loop.index0|string %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Start time
+    <input type="time" name="start_time" value="{{ form.get('start_time', '') }}">
+  </label>
+  <label>End time
+    <input type="time" name="end_time" value="{{ form.get('end_time', '') }}">
+  </label>
+  <label>Slot length (minutes)
+    <input type="number" min="5" max="240" step="5" name="slot_minutes" value="{{ form.get('slot_minutes', '15') }}">
+  </label>
+  <label>Location or room
+    <input name="location" value="{{ form.get('location', '') }}" placeholder="e.g. OPD Block B, Room 4">
+  </label>
+  <div class="form-actions">
+    <button type="submit">Add visiting hours</button>
+  </div>
+</form>
+{% endblock %}

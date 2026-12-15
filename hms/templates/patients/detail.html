@@ -32,7 +32,7 @@
     <tr>
       <td>{{ a.scheduled_at|replace("T", " ") }}</td>
       <td>{{ a.doctor_name }}</td>
-      <td>{{ a.department_name }}</td>
+      <td>{{ a.department_names }}</td>
       <td>{{ a.reason }}</td>
       <td><span class="badge badge-{{ a.status }}">{{ a.status|capitalize }}</span></td>
     </tr>

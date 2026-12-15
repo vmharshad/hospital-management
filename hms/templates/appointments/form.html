@@ -2,32 +2,66 @@
 {% block title %}Book appointment{% endblock %}
 {% block content %}
 <h1>Book appointment</h1>
-<form method="post" class="card form-grid" action="{{ url_for('main.appointment_new') }}">
+
+<form method="get" action="{{ url_for('main.appointment_new') }}" class="card form-grid">
+  <input type="hidden" name="search" value="1">
   <label>Patient
     <select name="patient_id">
       <option value="">Select a patient</option>
       {% for p in patients %}
-      <option value="{{ p.id }}" {% if form.get('patient_id')|string == p.id|string %}selected{% endif %}>{{ p.full_name }} ({{ p.mrn }})</option>
+      <option value="{{ p.id }}" {% if patient_id == p.id %}selected{% endif %}>{{ p.full_name }} ({{ p.mrn }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Speciality
+    <select name="department_id">
+      <option value="">Any speciality</option>
+      {% for d in departments %}
+      <option value="{{ d.id }}" {% if department_id == d.id %}selected{% endif %}>{{ d.name }}</option>
       {% endfor %}
     </select>
   </label>
   <label>Doctor
     <select name="doctor_id">
-      <option value="">Select a doctor</option>
+      <option value="">Any doctor in the speciality</option>
       {% for d in doctors %}
-      <option value="{{ d.id }}" {% if form.get('doctor_id')|string == d.id|string %}selected{% endif %}>{{ d.full_name }} · {{ d.department_name }}</option>
+      <option value="{{ d.id }}" {% if doctor_id == d.id %}selected{% endif %}>{{ d.full_name }} · {{ d.department_names }}</option>
       {% endfor %}
     </select>
   </label>
-  <label>Date and time
-    <input type="datetime-local" name="scheduled_at" value="{{ form.get('scheduled_at', '') }}">
-  </label>
-  <label>Reason
-    <input name="reason" value="{{ form.get('reason', '') }}">
+  <label>Date
+    <input type="date" name="date" value="{{ day }}" min="{{ today }}">
   </label>
   <div class="form-actions">
-    <button type="submit">Book appointment</button>
-    <a href="{{ url_for('main.appointments_list') }}">Cancel</a>
+    <button type="submit">Show available slots</button>
+    <span class="muted">Slots come from each doctor's weekly visiting hours.</span>
   </div>
 </form>
+
+{% if slots is not none %}
+  <h2>Available slots on {{ day }}</h2>
+  {% if slots %}
+  <form method="post" action="{{ url_for('main.appointment_new') }}" class="card">
+    <input type="hidden" name="patient_id" value="{{ patient_id or '' }}">
+    <input type="hidden" name="department_id" value="{{ department_id or '' }}">
+    <input type="hidden" name="doctor_id" value="{{ doctor_id or '' }}">
+    <input type="hidden" name="date" value="{{ day }}">
+    <label>Reason for visit
+      <input name="reason" value="{{ form.get('reason', '') }}">
+    </label>
+    <p class="muted">Choose a slot to book it.</p>
+    <div class="slot-grid">
+      {% for s in slots %}
+      <button type="submit" name="slot" value="{{ s.doctor_id }}|{{ s.scheduled_at }}" class="slot">
+        <strong>{{ s.time }}</strong>
+        <span>{{ s.doctor_name }}</span>
+        {% if s.location %}<small>{{ s.location }}</small>{% endif %}
+      </button>
+      {% endfor %}
+    </div>
+  </form>
+  {% else %}
+    <p class="muted">No free slots on this day. Try another date or doctor.</p>
+  {% endif %}
+{% endif %}
 {% endblock %}

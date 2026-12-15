@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Visiting schedule{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Visiting schedule</h1>
+  <a class="btn" href="{{ url_for('main.appointment_new') }}">Book appointment</a>
+</div>
+
+<form method="get" class="inline-form">
+  <label>Speciality
+    <select name="department_id">
+      <option value="">All specialities</option>
+      {% for d in departments %}
+      <option value="{{ d.id }}" {% if selected_department == d.id %}selected{% endif %}>{{ d.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="secondary">Filter</button>
+</form>
+
+{% for day_name, blocks in grouped %}
+<h2>{{ day_name }}</h2>
+{% if blocks %}
+<table>
+  <thead>
+    <tr><th>Time</th><th>Doctor</th><th>Specialities</th><th>Slot length</th><th>Location</th></tr>
+  </thead>
+  <tbody>
+    {% for b in blocks %}
+    <tr>
+      <td>{{ b.start_time }} – {{ b.end_time }}</td>
+      <td>
+        <a href="{{ url_for('main.doctor_schedule', doctor_id=b.doctor_id) }}">{{ b.doctor_name }}</a>
+        {% if not b.doctor_active %}<span class="badge badge-cancelled">Inactive</span>{% endif %}
+      </td>
+      <td>{{ b.department_names }}</td>
+      <td>{{ b.slot_minutes }} min</td>
+      <td>{{ b.location or '-' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No doctors visit on {{ day_name }}.</p>
+{% endif %}
+{% endfor %}
+{% endblock %}
